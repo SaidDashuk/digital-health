@@ -238,7 +238,8 @@ function dh_dashboard(PDO $db, array $cfg, string $page): void
             echo '<section class="panel section"><h2>Безопасность кабинета</h2><p class="muted">Часовой пояс ' . dh_h($cfg['timezone']) . '.</p>';
             dh_form('password', 'settings');
             dh_field('Текущий пароль', 'old_password', '', 'password', true, 'autocomplete="current-password" maxlength="72"');
-            dh_field('Новый пароль', 'new_password', '', 'password', true, 'autocomplete="new-password" minlength="12" maxlength="72"');
+            dh_field('Новый пароль (от ' . DH_MIN_PASSWORD_CHARS . ' символов)', 'new_password', '', 'password', true,
+                'autocomplete="new-password" minlength="' . DH_MIN_PASSWORD_CHARS . '" maxlength="72"');
             dh_submit('Сменить пароль');
             echo '</form></section>';
             break;

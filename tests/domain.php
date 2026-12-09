@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 $root = dirname(__DIR__);
-foreach (['domain.php', 'probes.php', 'channels.php'] as $module) {
+foreach (['domain.php', 'probes.php', 'channels.php', 'admin.php'] as $module) {
     if (is_file($root . '/app/' . $module)) {
         require $root . '/app/' . $module;
     }
@@ -146,6 +146,19 @@ test('Класс ошибок доставки отличает 429 от око�
     equal('retry', dh_delivery_decision(503, false)['state']);
     equal('failed', dh_delivery_decision(403, false)['state']);
     equal('sent', dh_delivery_decision(200, true)['state']);
+});
+test('Принимается пароль из шести латинских символов', static function () {
+    $password = 'a1B2c3';
+    equal(true, password_verify($password, dh_password_hash($password)));
+});
+test('Принимается пароль из шести символов с кириллицей', static function () {
+    $password = 'Шесть6';
+    equal(true, password_verify($password, dh_password_hash($password)));
+});
+test('Пароли короче шести символов отклоняются независимо от числа байт', static function () {
+    foreach (['a1B2c', 'Шесть', '🟢🟢🟢'] as $password) {
+        rejects(static fn() => dh_password_hash($password));
+    }
 });
 
 $failures = 0;

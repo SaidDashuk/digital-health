@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+const DH_MIN_PASSWORD_CHARS = 6;
+
 function dh_input(array $data, string $key, int $limit, bool $required = false): string
 {
     $value = $data[$key] ?? '';
@@ -198,8 +200,8 @@ function dh_save_bill(PDO $db, int $id, array $input): int
 
 function dh_password_hash(string $password): string
 {
-    if (strlen($password) < 12 || strlen($password) > 72 || str_contains($password, chr(0))) {
-        throw new InvalidArgumentException('Используйте пароль длиной от 12 до 72 байт.');
+    if (strlen($password) > 72 || str_contains($password, chr(0)) || mb_strlen($password, 'UTF-8') < DH_MIN_PASSWORD_CHARS) {
+        throw new InvalidArgumentException('Пароль должен содержать от ' . DH_MIN_PASSWORD_CHARS . ' символов и занимать до 72 байт.');
     }
     return password_hash($password, defined('PASSWORD_ARGON2ID') ? PASSWORD_ARGON2ID : PASSWORD_DEFAULT);
 }
