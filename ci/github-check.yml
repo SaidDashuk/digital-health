@@ -1,0 +1,107 @@
+name: Проверки и сборки
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    services:
+      mysql:
+        image: mysql:5.7
+        env:
+          MYSQL_ROOT_PASSWORD: local-ci-password
+          MYSQL_DATABASE: dh_test
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=10s
+          --health-retries=12
+        ports: ["3306:3306"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: PHP и зависимости
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y php8.3-cli php8.3-mysql php8.3-mbstring php8.3-intl php8.3-curl php8.3-xml
+          php8.3 /usr/bin/composer install --no-dev --no-interaction --prefer-dist
+      - name: Синтаксис, миграции и тесты
+        run: |
+          find app public agents/hosting tests -name '*.php' -print0 | xargs -0 -n1 php8.3 -l
+          php8.3 tests/domain.php
+          export DH_CONFIG="$RUNNER_TEMP/dh-ci-settings.php"
+          php8.3 -r '$s=["dsn"=>"mysql:host=127.0.0.1;port=3306;dbname=dh_test;charset=utf8mb4","user"=>"root","password"=>"local-ci-password","key"=>base64_encode(random_bytes(32))];file_put_contents(getenv("DH_CONFIG"),"<?php return ".var_export($s,true).";");'
+          php8.3 app/run.php migrate
+          php8.3 app/run.php migrate
+          php8.3 tests/database.php
+          php8.3 tests/load.php
+          node --check public/assets/app.js
+          node --check public/sw.js
+
+  agents:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agents/host
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agents/host/go.mod
+          cache-dependency-path: agents/host/go.sum
+      - run: go test ./...
+      - run: |
+          mkdir -p output
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o output/dh-agent-linux-amd64 .
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o output/dh-agent-linux-arm64 .
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o output/dh-agent-windows-amd64.exe .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agents
+          path: agents/host/output/
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet publish clients/windows/DigitalHealth.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o output/windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-tray
+          path: output/windows/DigitalHealth.exe
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+      - run: gradle -p clients/android assembleDebug assembleRelease lintDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: |
+            clients/android/app/build/outputs/apk/debug/app-debug.apk
+            clients/android/app/build/outputs/apk/release/app-release-unsigned.apk
+
+  ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - working-directory: clients/ios
+        run: |
+          xcodegen generate
+          xcodebuild -project DigitalHealth.xcodeproj -scheme DigitalHealth -destination 'generic/platform=iOS Simulator' -configuration Debug CODE_SIGNING_ALLOWED=NO build

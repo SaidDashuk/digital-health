@@ -1,0 +1,10 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widgetRoot"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
+    android:background="#0E493E" android:padding="16dp">
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Digital Health"
+        android:textColor="#DCFFF2" android:textStyle="bold" android:textSize="17sp" />
+    <TextView android:id="@+id/widgetSummary" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="#FFFFFF" android:textSize="14sp" android:paddingTop="6dp" />
+    <TextView android:id="@+id/widgetTime" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:textColor="#C0EBD9" android:textSize="12sp" android:paddingTop="3dp" />
+</LinearLayout>

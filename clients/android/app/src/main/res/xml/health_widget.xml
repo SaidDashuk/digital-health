@@ -1,0 +1,3 @@
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="160dp" android:minHeight="78dp" android:resizeMode="horizontal|vertical"
+    android:initialLayout="@layout/health_widget" android:updatePeriodMillis="1800000" android:widgetCategory="home_screen" />

@@ -1,0 +1,57 @@
+name: DigitalHealth
+options:
+  bundleIdPrefix: ru.caid
+  deploymentTarget:
+    iOS: "16.4"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  DigitalHealth:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ru.caid.digitalhealth
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Digital Health
+        UILaunchScreen: {}
+        CFBundleURLTypes:
+          - CFBundleURLSchemes: [digital-health]
+        UIBackgroundModes: [remote-notification]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    entitlements:
+      path: App/DigitalHealth.entitlements
+      properties:
+        aps-environment: $(DH_APNS_ENVIRONMENT)
+        com.apple.security.application-groups: [group.ru.caid.digitalhealth]
+    dependencies:
+      - target: DigitalHealthWidget
+    configFiles:
+      Debug: Debug.xcconfig
+      Release: Release.xcconfig
+  DigitalHealthWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ru.caid.digitalhealth.widget
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Digital Health
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Widget/DigitalHealthWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.ru.caid.digitalhealth]

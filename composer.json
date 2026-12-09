@@ -1,0 +1,20 @@
+{
+    "name": "saiddashuk/digital-health",
+    "description": "Personal monitoring and renewals",
+    "license": "MIT",
+    "type": "project",
+    "require": {
+        "php": "^8.3",
+        "ext-curl": "*",
+        "ext-intl": "*",
+        "ext-mbstring": "*",
+        "ext-openssl": "*",
+        "ext-pdo": "*",
+        "ext-sodium": "*",
+        "minishlink/web-push": "^10.0",
+        "endroid/qr-code": "^5.0"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

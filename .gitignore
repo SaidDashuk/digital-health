@@ -29,6 +29,8 @@ credentials*.json
 **/.swiftpm/
 **/DerivedData/
 **/xcuserdata/
+.playwright-mcp/
+**/DigitalHealth.xcodeproj/
 node_modules/
 .DS_Store
 Thumbs.db
