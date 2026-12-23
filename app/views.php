@@ -174,7 +174,7 @@ function dh_login(?string $error, bool $ready): void
     if (!$ready) {
         echo '<p class="notice">Кабинет ожидает настройки владельца.</p>';
     }
-    dh_form('login', 'overview');
+    dh_form('login', dh_login_destination());
     dh_field('Пароль', 'password', '', 'password', true, 'autocomplete="current-password" maxlength="72"');
     dh_submit('Войти');
     echo '</form><a class="text-link" href="' . dh_h(dh_base()) . '">← На страницу проекта</a></div></main>';
@@ -226,7 +226,7 @@ function dh_dashboard(PDO $db, array $cfg, string $page): void
             dh_groups_page($db, $page === 'group', $id);
             break;
         case 'notifications':
-            dh_notifications_page($db, $cfg['timezone']);
+            dh_notifications_page($db, $cfg['timezone'], $id);
             break;
         case 'devices':
             dh_devices_page($db, $cfg);
@@ -306,7 +306,15 @@ function dh_service_page(PDO $db, array $settings, int $id): void
     $maintenance = !empty($row['maintenance_until']) ? (new DateTimeImmutable('@' . $row['maintenance_until']))->setTimezone(new DateTimeZone($settings['timezone']))->format('Y-m-d\TH:i') : '';
     dh_field('Технические работы до', 'maintenance_until', $maintenance, 'datetime-local');
     dh_check('Включить проверку', 'enabled', !isset($row['enabled']) || (bool) $row['enabled']);
-    echo '</div><details class="factor" open><summary>HTTP, текст, API и TLS</summary><div class="form-grid">';
+    echo '</div><details class="factor" open><summary>Регистратор и хостинг</summary><div class="form-grid">';
+    foreach (['registrar' => 'Регистратор домена', 'hosting' => 'Хостинг'] as $key => $label) {
+        $provider = $cfg['providers'][$key] ?? [];
+        dh_field($label, $key . '_name', $provider['name'] ?? '', attributes: 'maxlength="120"');
+        dh_field($key === 'registrar' ? 'Сайт регистратора' : 'Сайт хостинга', $key . '_url', $provider['url'] ?? '',
+            'url', false, 'maxlength="1450" placeholder="https://example.org/"');
+    }
+    echo '</div><p class="muted">Укажите адреса без паролей и ключей. Ссылки откроются по кнопкам в приложении Windows.</p></details>';
+    echo '<details class="factor" open><summary>HTTP, текст, API и TLS</summary><div class="form-grid">';
     dh_field('URL проверки', 'url', $cfg['url'] ?? '', 'url', false, 'placeholder="https://example.org/health"');
     dh_field('Ожидаемый HTTP-код', 'code', $cfg['code'] ?? 200, 'number', false, 'min="100" max="599"');
     dh_field('Максимум времени ответа, мс', 'latency_ms', $cfg['latency_ms'] ?? '', 'number', false, 'min="0" max="25000"');
@@ -337,6 +345,16 @@ function dh_service_page(PDO $db, array $settings, int $id): void
     dh_submit('Сохранить сервис');
     echo '</form></section>';
     if ($id > 0) {
+        $linked = dh_query($db, 'SELECT id,name,notes,due_on FROM dh_bills WHERE service_id=? AND closed=0 ORDER BY due_on,id', [$id])->fetchAll();
+        echo '<section class="panel section"><h2>Связанные платежи</h2>';
+        if (!$linked) {
+            echo '<p class="muted">Выберите этот сервис в поле «Связанный сервис» в карточке платежа.</p>';
+        }
+        foreach ($linked as $bill) {
+            echo '<div class="listrow"><a class="row-title" href="' . dh_h(dh_url('bill', (int) $bill['id'])) . '">' .
+                dh_h($bill['name']) . '</a>' . dh_bill_note($bill) . '<time>' . dh_h($bill['due_on']) . '</time></div>';
+        }
+        echo '</section>';
         echo '<section class="panel section"><div class="section-head"><h2>Сигнал агента</h2><div class="toolbar">';
         dh_small_action('agent-key', 'service&id=' . $id, $id, empty($row['agent_hash']) ? 'Выпустить ключ' : 'Заменить ключ');
         if (!empty($row['agent_hash'])) {
@@ -383,6 +401,12 @@ function dh_probe_history(PDO $db, int $id, string $zone): void
     echo '</section>';
 }
 
+function dh_bill_note(array $bill): string
+{
+    $note = trim($bill['notes'] ?? '');
+    return $note === '' ? '' : '<small class="muted">' . dh_h($note) . '</small>';
+}
+
 function dh_bill_list(array $bills, string $today, bool $calendar, bool $compact = false): void
 {
     echo '<section class="panel section"><div class="section-head"><h2>' . ($calendar ? 'По датам' : 'Ближайшие платежи') . '</h2><a class="button primary" href="' . dh_h(dh_url('bill')) . '">Добавить</a></div>';
@@ -401,7 +425,7 @@ function dh_bill_list(array $bills, string $today, bool $calendar, bool $compact
         if ($row['currency'] && !$row['overdue']) {
             $sum[$row['currency']] = ($sum[$row['currency']] ?? 0.0) + (float) $row['amount'];
         }
-        echo '<div class="listrow"><div><a class="row-title" href="' . dh_h(dh_url('bill', $id)) . '">' . dh_h($row['name']) . '</a><small>' .
+        echo '<div class="listrow"><div><a class="row-title" href="' . dh_h(dh_url('bill', $id)) . '">' . dh_h($row['name']) . '</a>' . dh_bill_note($row) . '<small>' .
             dh_h($due) . (isset($row['amount']) ? ' · ' . dh_h($row['amount'] . ' ' . $row['currency']) : '') . '</small></div><div class="row-side">';
         if ($due <= $today) {
             echo '<span class="pill ' . ($due < $today ? 'down' : 'warning') . '"><span></span>' . ($due < $today ? 'Просрочен' : 'Сегодня') . '</span>';
@@ -451,7 +475,8 @@ function dh_bill_page(PDO $db, int $id): void
     dh_pick('Группа', 'group_id', ['' => 'По сервису или без группы'] + $groups, $row['group_id'] ?? null);
     dh_field('Напомнить за столько дней', 'offsets', isset($row['offsets']) ? implode(', ', dh_array($row['offsets'])) : '7, 3, 1, 0');
     dh_field('Час отправки', 'notice_hour', $row['notice_hour'] ?? 10, 'number', true, 'min="0" max="23"');
-    echo '</div><label class="field"><span>Комментарий</span><textarea name="notes" maxlength="1500">' . dh_h($row['notes'] ?? '') . '</textarea></label>';
+    echo '</div><label class="field"><span>Примечание (необязательно)</span><textarea name="notes" maxlength="1500" placeholder="Например, продление домена или хостинг">' .
+        dh_h($row['notes'] ?? '') . '</textarea><small>Видно в списке платежей и на подключённых устройствах. Не указывайте пароли и ключи.</small></label>';
     dh_check('Ежедневно сообщать о просрочке', 'overdue_repeat', !isset($row['overdue_repeat']) || (bool) $row['overdue_repeat']);
     echo '<details class="factor"><summary>Получатели напоминания</summary>';
     dh_check('Использовать отдельный список', 'override', isset($row['route_ids']));
@@ -495,9 +520,14 @@ function dh_groups_page(PDO $db, bool $edit, int $id): void
     echo '</section>';
 }
 
-function dh_notifications_page(PDO $db, string $zone): void
+function dh_notifications_page(PDO $db, string $zone, int $selectedBot = 0): void
 {
     $bots = dh_query($db, 'SELECT id,name,provider FROM dh_bots ORDER BY name')->fetchAll();
+    $recipients = dh_query($db, 'SELECT r.id,r.bot_id,r.name,r.address,b.name AS bot FROM dh_recipients r JOIN dh_bots b ON b.id=r.bot_id ORDER BY r.name')->fetchAll();
+    $byBot = [];
+    foreach ($recipients as $row) {
+        $byBot[$row['bot_id']][] = $row;
+    }
     echo '<div class="overview-columns"><section class="panel section"><h2>Боты</h2>';
     dh_form('bot', 'notifications');
     dh_field('Название', 'name', '', required: true);
@@ -506,31 +536,50 @@ function dh_notifications_page(PDO $db, string $zone): void
     dh_submit('Подключить бота');
     echo '</form>';
     foreach ($bots as $bot) {
-        echo '<div class="listrow"><div><strong>' . dh_h($bot['name']) . '</strong><small>' . dh_h($bot['provider']) . '</small></div><div class="row-side">';
-        dh_small_action('bot-check', 'notifications', (int) $bot['id'], 'Проверить');
-        dh_small_action('delete', 'notifications', (int) $bot['id'], 'Удалить', 'bot');
+        $botId = (int) $bot['id'];
+        $targets = $byBot[$botId] ?? [];
+        $summary = match (count($targets)) {
+            0 => 'Нет получателей',
+            1 => $targets[0]['name'],
+            default => 'Получателей — ' . count($targets),
+        };
+        echo '<div class="listrow"><div><strong>' . dh_h($bot['name']) . '</strong><small>' . dh_h($bot['provider'] . ' · ' . $summary) . '</small></div><div class="row-side">';
+        if (!$targets) {
+            echo '<a class="button primary" href="' . dh_h(dh_url('notifications', $botId)) . '#recipients">Добавить получателя</a>';
+        } elseif (count($targets) === 1) {
+            dh_small_action('send-test', 'notifications', (int) $targets[0]['id'], 'Отправить тест');
+        } else {
+            echo '<a class="button plain" href="#bot-' . $botId . '">Выбрать получателя</a>';
+        }
+        dh_small_action('bot-check', 'notifications', $botId, 'Проверить токен');
+        dh_small_action('delete', 'notifications', $botId, 'Удалить', 'bot');
         echo '</div></div>';
     }
-    echo '</section><section class="panel section"><h2>Получатели</h2><p class="muted">Откройте чат с ботом или добавьте его в нужный групповой чат. Укажите числовой ID назначения.</p>';
+    echo '</section><section class="panel section" id="recipients"><h2>Получатели</h2><p class="muted">Напишите боту или добавьте его в групповой чат. Для Telegram укажите ID чата. Для MAX выберите ID пользователя или чата. Затем нажмите «Отправить тест».</p>';
     if ($bots) {
         dh_form('recipient', 'notifications');
         dh_field('Имя или название чата', 'name', '', required: true);
-        dh_pick('Бот', 'bot_id', array_column($bots, 'name', 'id'));
+        dh_pick('Бот', 'bot_id', array_column($bots, 'name', 'id'), $selectedBot);
         dh_pick('Назначение', 'address_type', ['chat' => 'ID чата', 'user' => 'ID пользователя MAX']);
         dh_field('Числовой ID', 'address', '', required: true);
         dh_submit('Добавить получателя');
         echo '</form>';
     }
-    foreach (dh_query($db, 'SELECT r.id,r.name,r.address,b.name AS bot FROM dh_recipients r JOIN dh_bots b ON b.id=r.bot_id ORDER BY r.name')->fetchAll() as $row) {
-        echo '<div class="listrow"><div><strong>' . dh_h($row['name']) . '</strong><small>' . dh_h($row['bot'] . ' · ' . $row['address']) . '</small></div><div class="row-side">';
-        dh_small_action('send-test', 'notifications', (int) $row['id'], 'Отправить тест');
-        dh_small_action('delete', 'notifications', (int) $row['id'], 'Удалить', 'recipient');
-        echo '</div></div>';
+    foreach ($byBot as $botId => $targets) {
+        echo '<div id="bot-' . (int) $botId . '">';
+        foreach ($targets as $row) {
+            echo '<div class="listrow"><div><strong>' . dh_h($row['name']) . '</strong><small>' . dh_h($row['bot'] . ' · ' . $row['address']) . '</small></div><div class="row-side">';
+            dh_small_action('send-test', 'notifications', (int) $row['id'], 'Отправить тест');
+            dh_small_action('delete', 'notifications', (int) $row['id'], 'Удалить', 'recipient');
+            echo '</div></div>';
+        }
+        echo '</div>';
     }
     echo '</section></div><section class="panel section"><h2>Доставка</h2>';
-    foreach (dh_query($db, "SELECT d.*,e.title,CASE WHEN d.channel='bot' THEN r.name ELSE v.label END AS receiver FROM dh_deliveries d JOIN dh_events e ON e.id=d.event_id LEFT JOIN dh_recipients r ON d.channel='bot' AND r.id=d.receiver_id LEFT JOIN dh_devices v ON d.channel='push' AND v.id=d.receiver_id ORDER BY d.id DESC LIMIT 80")->fetchAll() as $row) {
-        echo '<div class="listrow"><div><strong>' . dh_h($row['title']) . '</strong><small>' . dh_h(($row['receiver'] ?? 'Удалённый получатель') . ' · ' . ($row['detail'] ?? 'Готовится')) .
-            ' · ' . (int) $row['attempts'] . '</small></div>' . dh_pill($row['state']) . '</div>';
+    foreach (dh_query($db, "SELECT d.*,e.title,e.created_at,b.provider,CASE WHEN d.channel='bot' THEN r.name ELSE v.label END AS receiver FROM dh_deliveries d JOIN dh_events e ON e.id=d.event_id LEFT JOIN dh_recipients r ON d.channel='bot' AND r.id=d.receiver_id LEFT JOIN dh_bots b ON b.id=r.bot_id LEFT JOIN dh_devices v ON d.channel='push' AND v.id=d.receiver_id ORDER BY d.id DESC LIMIT 80")->fetchAll() as $row) {
+        echo '<div class="listrow"><div><strong>' . dh_h($row['title']) . '</strong><small>' . dh_local_time((int) $row['created_at'], $zone) . ' · ' .
+            dh_h(($row['provider'] ?? $row['channel']) . ' · ' . ($row['receiver'] ?? 'Удалённый получатель') . ' · ' . ($row['detail'] ?? 'Готовится')) .
+            ' · Попыток — ' . (int) $row['attempts'] . '</small></div>' . dh_pill($row['state']) . '</div>';
     }
     echo '</section>';
 }

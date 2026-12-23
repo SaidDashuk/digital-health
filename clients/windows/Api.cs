@@ -9,19 +9,24 @@ namespace DigitalHealth;
 internal sealed record Installation(Uri Server, string Token);
 internal sealed record PairResult(string Token);
 internal sealed record Reply<T>(bool Success, T? Data, string? Message);
-internal sealed record Service(int Id, string Name, string State, [property: JsonPropertyName("latency_ms")] int? Latency);
+internal sealed record Provider(string Name, string Url);
+internal sealed record Service(int Id, string Name, string State, [property: JsonPropertyName("latency_ms")] int? Latency,
+    string[]? Warnings = null, Provider? Registrar = null, Provider? Hosting = null,
+    [property: JsonPropertyName("domain_expiry")] string? DomainExpiry = null,
+    [property: JsonPropertyName("tls_expiry")] string? TlsExpiry = null);
 internal sealed record Payment(int Id, string Name, [property: JsonPropertyName("due_on")] string Due,
-    [property: JsonPropertyName("next_due")] string? Next, string Href, string? Amount, string? Currency, bool Overdue);
+    [property: JsonPropertyName("next_due")] string? Next, string Href, string? Amount, string? Currency, bool Overdue,
+    [property: JsonPropertyName("service_id")] int? ServiceId = null, string? Notes = null);
 internal sealed record SignalEvent(long Id, string Title, string Message);
 internal sealed record Overview(Service[] Services, Payment[] Payments, SignalEvent[] Events,
     [property: JsonPropertyName("latest_event")] long Latest,
-    [property: JsonPropertyName("worker_ok")] bool WorkerOk);
+    [property: JsonPropertyName("worker_ok")] bool WorkerOk, string? Today = null);
 
 internal sealed class Api : IDisposable
 {
     private readonly HttpClient client = new(new HttpClientHandler { AllowAutoRedirect = false })
     {
-        Timeout = TimeSpan.FromSeconds(12)
+        Timeout = TimeSpan.FromSeconds(PollHealth.TimeoutSeconds)
     };
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
 

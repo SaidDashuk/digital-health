@@ -120,7 +120,22 @@ function dh_factors(array $data): array
     if ($cfg === []) {
         throw new InvalidArgumentException('Добавьте хотя бы одну проверку.');
     }
+    foreach (['registrar', 'hosting'] as $provider) {
+        $name = dh_input($data, $provider . '_name', 120);
+        $link = dh_input($data, $provider . '_url', 1450);
+        if ($name !== '' || $link !== '') {
+            $cfg['providers'][$provider] = ['name' => $name, 'url' => $link === '' ? '' : dh_parse_url($link)['url']];
+        }
+    }
     return $cfg;
+}
+
+function dh_checks_changed(string $previous, string $current): bool
+{
+    $before = dh_array($previous);
+    $after = dh_array($current);
+    unset($before['providers'], $after['providers']);
+    return $before !== $after;
 }
 
 function dh_save_service(PDO $db, int $id, array $input, string $zone): int
@@ -154,7 +169,7 @@ function dh_save_service(PDO $db, int $id, array $input, string $zone): int
             throw new DomainException('В этой версии предусмотрено до 50 сервисов.');
         }
         $values['revision'] = $previous ? (int) $previous['revision'] + 1 : 1;
-        if ($previous && $previous['factors'] !== $values['factors']) {
+        if ($previous && dh_checks_changed($previous['factors'], $values['factors'])) {
             $values += ['state' => 'new', 'first_bad_at' => null, 'last_notice_at' => null, 'warnings_hash' => null, 'last_checked_at' => null, 'last_report' => null];
             dh_query($db, 'UPDATE dh_incidents SET recovered_at=? WHERE service_id=? AND recovered_at IS NULL', [time(), $id]);
         }
@@ -246,7 +261,7 @@ function dh_admin(PDO $db, array $cfg, string $action, array $input): string
             $token = dh_input($input, 'token', 350, true);
             dh_bot_token($provider, $token);
             dh_edit_row($db, 'dh_bots', $id, ['provider' => $provider, 'name' => dh_input($input, 'name', 96, true), 'secret' => dh_seal($token, $cfg['binary_key'])]);
-            return 'Токен сохранён в защищённом виде.';
+            return 'Токен сохранён. Для отправки добавьте получателя и нажмите «Отправить тест».';
         case 'recipient':
             $botId = dh_optional_id($input, 'bot_id');
             $bot = $botId === null ? null : dh_one($db, 'SELECT provider FROM dh_bots WHERE id=?', [$botId]);
@@ -264,14 +279,20 @@ function dh_admin(PDO $db, array $cfg, string $action, array $input): string
                 throw new DomainException('Проверка бота пока недоступна.');
             }
             $r = dh_bot_request($bot['provider'], dh_unseal($bot['secret'], $cfg['binary_key']), maxCa: $cfg['max_ca'] ?? null);
-            return $r['detail'];
+            if ($r['state'] !== 'sent') {
+                throw new DomainException('Проверка токена не пройдена. ' . $r['detail'] . '.');
+            }
+            $count = (int) dh_query($db, 'SELECT COUNT(*) FROM dh_recipients WHERE bot_id=?', [$id])->fetchColumn();
+            return 'Токен работает. Сообщение не отправлялось. ' . ($count === 0
+                ? 'Добавьте получателя для этого бота.'
+                : 'Для проверки доставки нажмите «Отправить тест» у нужного получателя.');
         case 'send-test':
             if (!dh_rate($db, 'send-test:' . $id, 3, 60) || !dh_one($db, 'SELECT id FROM dh_recipients WHERE id=?', [$id])) {
                 throw new DomainException('Проверьте получателя и повторите позднее.');
             }
             dh_tx($db, static fn() => dh_emit($db, 'test:' . bin2hex(random_bytes(12)), 'system', 'test', null, 'Проверка Digital Health',
                 'Этот адресат подключён к уведомлениям сервиса.', time(), override: [$id], push: false));
-            return 'Тестовое сообщение в очереди.';
+            return 'Тест в очереди. После следующего запуска планировщика обновите страницу и посмотрите результат в разделе «Доставка».';
         case 'recheck':
             dh_recheck($db, $id);
             return 'Проверка поставлена в очередь.';

@@ -7,12 +7,12 @@ namespace DigitalHealth;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         using var instance = new Mutex(true, @"Local\DigitalHealthTray", out var first);
         if (!first) return;
         ApplicationConfiguration.Initialize();
-        Application.Run(new Tray());
+        Application.Run(new Tray(!args.Contains("--tray")));
     }
 }
 
@@ -20,38 +20,37 @@ internal sealed class Tray : ApplicationContext
 {
     private readonly Api api = new();
     private readonly NotifyIcon icon = new() { Icon = SystemIcons.Application, Visible = true, Text = "Digital Health" };
-    private readonly System.Windows.Forms.Timer timer = new() { Interval = 15_000 };
-    private readonly ToolStripMenuItem startup = new("Запускать при входе в Windows") { CheckOnClick = true };
-    private readonly Icon green = MakeIcon(Color.MediumSeaGreen);
-    private readonly Icon yellow = MakeIcon(Color.Goldenrod);
-    private readonly Icon red = MakeIcon(Color.IndianRed);
+    private readonly System.Windows.Forms.Timer timer = new() { Interval = PollHealth.IntervalMs };
+    private readonly PollHealth health = new();
+    private readonly Icon green = MakeIcon(Color.FromArgb(0, 164, 87));
+    private readonly Icon orange = MakeIcon(Color.DarkOrange);
+    private readonly Icon red = MakeIcon(Color.FromArgb(221, 39, 51));
     private readonly Icon grey = MakeIcon(Color.SlateGray);
     private Installation? installation = Settings.Load();
     private Overview? data;
     private StatusWindow? window;
     private long cursor = -1;
     private bool busy;
-    private bool unreachable;
+    private DateTime updatedAt;
     private bool schedulerWarning;
 
-    internal Tray()
+    internal Tray(bool show)
     {
         var menu = new ContextMenuStrip();
         menu.Items.Add("Открыть сводку", null, (_, _) => Open());
         menu.Items.Add("Обновить", null, async (_, _) => await Refresh());
         menu.Items.Add("Кабинет в браузере", null, (_, _) => Browse((installation?.Server ?? new Uri("https://caid.ru/digitalhealth/")).ToString()));
-        startup.Checked = Settings.StartWithWindows;
-        startup.CheckedChanged += (_, _) => Settings.StartWithWindows = startup.Checked;
-        menu.Items.Add(startup);
+        menu.Items.Add("Настройки", null, (_, _) => SettingsWindow.Open(VisibleOwner));
         menu.Items.Add("Отключить устройство", null, async (_, _) => await Disconnect());
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Выход", null, (_, _) => ExitThread());
+        menu.Items.Add("О приложении", null, (_, _) => AboutWindow.Open(VisibleOwner, Browse));
+        menu.Items.Add("Выйти из приложения", null, (_, _) => ExitThread());
         icon.ContextMenuStrip = menu;
-        icon.DoubleClick += (_, _) => Open();
+        icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) Open(); };
         icon.BalloonTipClicked += (_, _) => Open();
         timer.Tick += async (_, _) => await Refresh();
         timer.Start();
-        if (installation is null) Open();
+        if (show) Open();
         _ = Refresh();
     }
 
@@ -77,11 +76,38 @@ internal sealed class Tray : ApplicationContext
 
     private async Task Refresh()
     {
-        if (installation is null || busy) return;
+        var current = installation;
+        if (current is null || busy) return;
         busy = true;
         try
         {
-            var received = await api.Refresh(installation, cursor);
+            Overview received;
+            try
+            {
+                received = await api.Refresh(current, cursor);
+                if (received is not { Services: not null, Payments: not null, Events: not null })
+                    throw new System.Text.Json.JsonException();
+            }
+            catch (UnauthorizedAccessException)
+            {
+                if (current != installation) return;
+                await Disconnect(localOnly: true);
+                Show("Digital Health", "Доступ отозван. Подключите устройство снова.");
+                return;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or
+                InvalidOperationException or System.Text.Json.JsonException or IOException)
+            {
+                if (current != installation || !health.RecordFailure()) return;
+                icon.Icon = grey;
+                icon.Text = "Digital Health · нет свежих данных";
+                window?.ShowOffline();
+                Show("Digital Health", "Нет связи с сервером Digital Health. Три запроса подряд не удались.");
+                return;
+            }
+            if (current != installation) return;
+            health.Reset();
+            updatedAt = DateTime.Now;
             if (cursor >= 0 && received.Events.Length > 0)
             {
                 var latest = received.Events[^1];
@@ -89,28 +115,14 @@ internal sealed class Tray : ApplicationContext
             }
             cursor = received.Events.Length > 0 ? received.Events[^1].Id : received.Latest;
             data = received;
-            var down = received.Services.Count(s => s.State == "down");
-            var waiting = received.Services.Any(s => s.State == "verifying");
-            icon.Icon = down > 0 ? red : waiting || !received.WorkerOk ? yellow : green;
-            icon.Text = $"Digital Health · сбоев {down}";
+            var status = TrayStatus.From(received);
+            icon.Icon = status.Level switch { Urgency.Critical => red, Urgency.Soon => orange, _ => green };
+            var hint = "Digital Health · " + status.Hint;
+            icon.Text = hint[..Math.Min(hint.Length, 127)];
             if (!received.WorkerOk && !schedulerWarning)
                 Show("Digital Health", "Давно нет прохода планировщика.");
             schedulerWarning = !received.WorkerOk;
-            unreachable = false;
-            window?.ShowData(data, DateTime.Now);
-        }
-        catch (UnauthorizedAccessException)
-        {
-            await Disconnect(localOnly: true);
-            Show("Digital Health", "Доступ отозван. Подключите устройство снова.");
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException or System.Text.Json.JsonException)
-        {
-            icon.Icon = grey;
-            icon.Text = "Digital Health · нет свежих данных";
-            window?.ShowError("Связь с Digital Health недоступна. Сводка может быть устаревшей.");
-            if (!unreachable) Show("Digital Health", "Нет связи с сервером Digital Health.");
-            unreachable = true;
+            window?.ShowData(data, updatedAt);
         }
         finally
         {
@@ -123,15 +135,19 @@ internal sealed class Tray : ApplicationContext
         icon.ShowBalloonTip(8000, title[..Math.Min(title.Length, 63)], text[..Math.Min(text.Length, 180)], ToolTipIcon.Info);
     }
 
+    private Form? VisibleOwner => window is { Visible: true } ? window : null;
+
     private void Open()
     {
         if (window is { IsDisposed: false })
         {
-            window.Activate();
+            window.RestoreFromTray();
             return;
         }
         window = new StatusWindow(installation?.Server, Pair, Act, Browse);
-        if (data is not null) window.ShowData(data, DateTime.Now);
+        window.FormClosed += (_, _) => window = null;
+        if (data is not null) window.ShowData(data, updatedAt);
+        if (health.Offline) window.ShowOffline();
         window.Show();
     }
 
@@ -141,6 +157,7 @@ internal sealed class Tray : ApplicationContext
         var result = await api.Pair(server, code.Trim());
         installation = new Installation(server, result.Token);
         Settings.Save(installation);
+        health.Reset();
         cursor = -1;
         await Refresh();
     }
@@ -170,10 +187,14 @@ internal sealed class Tray : ApplicationContext
         }
         Settings.Clear();
         installation = null;
+        health.Reset();
+        schedulerWarning = false;
+        icon.Text = "Digital Health";
         data = null;
         cursor = -1;
         icon.Icon = grey;
-        window?.Close();
+        window?.Dispose();
+        window = null;
     }
 
     private static void Browse(string url)
@@ -193,7 +214,7 @@ internal sealed class Tray : ApplicationContext
         window?.Dispose();
         api.Dispose();
         green.Dispose();
-        yellow.Dispose();
+        orange.Dispose();
         red.Dispose();
         grey.Dispose();
         base.ExitThreadCore();

@@ -7,5 +7,15 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>DigitalHealth</AssemblyName>
+    <Version>1.0.0</Version>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Authors>Саид Нигматулин</Authors>
+    <Product>Digital Health</Product>
+    <Copyright>© 2026 Саид Нигматулин</Copyright>
+    <RepositoryUrl>https://github.com/SaidDashuk/digital-health</RepositoryUrl>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="DigitalHealth.Tests" />
+  </ItemGroup>
 </Project>

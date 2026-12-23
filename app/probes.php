@@ -403,6 +403,9 @@ function dh_probe(PDO $db, array $service, array $cfg, ?array $http): array
         $merge(dh_http_checks($cfg, $http));
         $report['latency_ms'] = !empty($http['code']) ? ($http['ms'] ?? null) : null;
         $report['http_code'] = $http['code'] ?? null;
+        if (!empty($cfg['tls_days']) && !empty($http['expiry'])) {
+            $report['tls_until'] = (int) $http['expiry'];
+        }
     }
     try {
         if (!empty($cfg['dns_name']) && !dh_dns($cfg['dns_name'], $cfg['dns_type'], $cfg['dns_value'])) {

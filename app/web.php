@@ -137,20 +137,37 @@ function dh_pair_device(PDO $db, array $settings, array $input): array
     });
 }
 
+function dh_login_destination(): string
+{
+    $target = $_POST['back'] ?? null;
+    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET') {
+        $page = $_GET['page'] ?? null;
+        $id = $_GET['id'] ?? null;
+        $target = is_string($page) && is_string($id) ? $page . '&id=' . $id : null;
+    }
+    return is_string($target) && preg_match('/^(service|bill)&id=[1-9][0-9]{0,17}$/D', $target) ? $target : 'overview';
+}
+
 function dh_overview(PDO $db, int $after, string $zone): array
 {
     $today = (new DateTimeImmutable('now', new DateTimeZone($zone)))->format('Y-m-d');
-    $services = dh_query($db, 'SELECT id,name,state,enabled,maintenance_until,last_checked_at,first_bad_at,last_report,group_id FROM dh_services ORDER BY name,id')->fetchAll();
+    $services = dh_query($db, 'SELECT id,name,state,enabled,maintenance_until,last_checked_at,first_bad_at,last_report,group_id,factors FROM dh_services ORDER BY name,id')->fetchAll();
     foreach ($services as &$service) {
         $report = dh_array($service['last_report']);
-        unset($service['last_report']);
+        $providers = dh_array($service['factors'])['providers'] ?? [];
+        unset($service['last_report'], $service['factors']);
+        $service['registrar'] = $providers['registrar'] ?? null;
+        $service['hosting'] = $providers['hosting'] ?? null;
+        $service['domain_expiry'] = $report['domain_expiry'] ?? null;
+        $service['tls_expiry'] = isset($report['tls_until'])
+            ? (new DateTimeImmutable('@' . (int) $report['tls_until']))->setTimezone(new DateTimeZone($zone))->format('Y-m-d') : null;
         $service['warnings'] = $report['warnings'] ?? [];
         $service['errors'] = $report['errors'] ?? [];
         $service['latency_ms'] = $report['latency_ms'] ?? null;
         $service['state'] = !$service['enabled'] ? 'paused' : ((int) $service['maintenance_until'] > time() ? 'maintenance' : $service['state']);
     }
     unset($service);
-    $payments = dh_query($db, 'SELECT id,name,due_on,href,amount,currency,period_months,anchor_day FROM dh_bills WHERE closed=0 ORDER BY due_on,id')->fetchAll();
+    $payments = dh_query($db, 'SELECT id,name,notes,service_id,due_on,href,amount,currency,period_months,anchor_day FROM dh_bills WHERE closed=0 ORDER BY due_on,id')->fetchAll();
     foreach ($payments as &$payment) {
         $payment['overdue'] = $payment['due_on'] < $today;
         $payment['next_due'] = (int) $payment['period_months'] > 0 ? dh_next_due($payment['due_on'], (int) $payment['period_months'], (int) $payment['anchor_day']) : null;
@@ -305,7 +322,7 @@ function dh_web(): void
                 }
                 session_regenerate_id(true);
                 $_SESSION = ['owner' => hash('sha256', $hash), 'seen' => time(), 'csrf' => bin2hex(random_bytes(32))];
-                header('Location: ' . dh_base() . 'index.php?page=overview', true, 303);
+                header('Location: ' . dh_base() . 'index.php?page=' . dh_login_destination(), true, 303);
                 return;
             }
             if (!$owner || $db === null) {

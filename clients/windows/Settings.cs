@@ -8,7 +8,6 @@ internal static class Settings
 {
     private static readonly string SettingsFile = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DigitalHealth", "connection.bin");
-    private const string StartupKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
 
     internal static Installation? Load()
     {
@@ -46,20 +45,29 @@ internal static class Settings
         if (File.Exists(SettingsFile)) File.Delete(SettingsFile);
     }
 
-    internal static bool StartWithWindows
+}
+
+internal sealed class StartupRegistration(string keyPath = @"Software\Microsoft\Windows\CurrentVersion\Run")
+{
+    private const string Name = "DigitalHealth";
+    private static string Command => $"\"{Environment.ProcessPath ?? throw new IOException()}\" --tray";
+
+    internal bool Enabled
     {
         get
         {
-            using var key = Registry.CurrentUser.OpenSubKey(StartupKey);
-            return key?.GetValue("DigitalHealth") is string;
+            using var key = Registry.CurrentUser.OpenSubKey(keyPath);
+            return key?.GetValue(Name) is string entry && !string.IsNullOrWhiteSpace(entry);
         }
         set
         {
-            using var key = Registry.CurrentUser.CreateSubKey(StartupKey);
+            using var key = Registry.CurrentUser.CreateSubKey(keyPath);
             if (value)
-                key.SetValue("DigitalHealth", "\"" + Environment.ProcessPath + "\"");
+                key.SetValue(Name, Command);
             else
-                key.DeleteValue("DigitalHealth", false);
+                key.DeleteValue(Name, false);
+            if (!Equals(key.GetValue(Name), value ? Command : null))
+                throw new IOException("Не удалось подтвердить изменение автозапуска.");
         }
     }
 }
